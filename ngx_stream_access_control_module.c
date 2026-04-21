@@ -147,7 +147,6 @@ ngx_stream_access_control_create_srv_conf(ngx_conf_t *cf)
         return NULL;
     }
 
-    conf->status_code = NGX_CONF_UNSET_UINT;
     conf->inherit_mode = NGX_CONF_UNSET_UINT;
 
     return conf;
