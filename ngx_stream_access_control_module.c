@@ -31,7 +31,7 @@ typedef struct {
 } ngx_stream_access_control_srv_conf_t;
 
 
-static ngx_int_t ngx_stream_access_control_handler(ngx_stream_request_t *r);
+static ngx_int_t ngx_stream_access_control_handler(ngx_stream_session_t *s);
 static void *ngx_stream_access_control_create_srv_conf(ngx_conf_t *cf);
 static char *ngx_stream_access_control_merge_srv_conf(ngx_conf_t *cf,
     void *parent, void *child);
