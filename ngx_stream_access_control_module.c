@@ -124,7 +124,7 @@ ngx_stream_access_control_handler(ngx_stream_session_t *s)
         }
 
         if (rule->action == NGX_STREAM_ACCESS_CONTROL_RULE_DENY) {
-            ngx_log_error(NGX_LOG_ERR, r->connection->log, 0,
+            ngx_log_error(NGX_LOG_ERR, s->connection->log, 0,
                           "access denied by access_control rules");
             return NGX_STREAM_FORBIDDEN;
 
