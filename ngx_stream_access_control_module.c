@@ -8,6 +8,10 @@
 #include <ngx_core.h>
 #include <ngx_stream.h>
 
+#if (NGX_CONDITION)
+#include <ngx_stream_condition_module.h>
+#endif
+
 
 #define NGX_STREAM_ACCESS_CONTROL_RULE_ALLOW           0
 #define NGX_STREAM_ACCESS_CONTROL_RULE_DENY            1
@@ -22,6 +26,9 @@
 typedef struct {
     ngx_uint_t                    action;
     ngx_stream_complex_value_t   *condition;
+#if (NGX_CONDITION)
+    ngx_condition_expr_id_t       expr_id;
+#endif
 } ngx_stream_access_control_rule_t;
 
 
@@ -52,7 +59,11 @@ static ngx_conf_enum_t  ngx_stream_access_control_inherit[] = {
 static ngx_command_t ngx_stream_access_control_commands[] = {
 
     { ngx_string("access"),
-      NGX_STREAM_MAIN_CONF|NGX_STREAM_SRV_CONF|NGX_CONF_TAKE2,
+      NGX_STREAM_MAIN_CONF|NGX_STREAM_SRV_CONF
+#if (NGX_CONDITION)
+                        |NGX_STREAM_MAIN_WHEN_CONF|NGX_STREAM_SRV_WHEN_CONF
+#endif
+                        |NGX_CONF_TAKE12,
       ngx_stream_access_control,
       NGX_STREAM_SRV_CONF_OFFSET,
       0, NULL },
@@ -115,12 +126,24 @@ ngx_stream_access_control_handler(ngx_stream_session_t *s)
     for (i = 0; i < ascf->rules->nelts; i++) {
         rule = &rules[i];
 
-        if (ngx_stream_complex_value(s, rule->condition, &result) != NGX_OK) {
-            return NGX_STREAM_INTERNAL_SERVER_ERROR;
-        }
-
-        if (result.len == 0 || (result.len == 1 && result.data[0] == '0')) {
+#if (NGX_CONDITION)
+        if (ngx_stream_condition_get_expr_result(s, rule->expr_id)
+            != NGX_CONDITION_EXPR_HIT)
+        {
             continue;
+        }
+#endif
+
+        if (rule->condition != NULL) {
+            if (ngx_stream_complex_value(s, rule->condition, &result)
+                != NGX_OK)
+            {
+                return NGX_STREAM_INTERNAL_SERVER_ERROR;
+            }
+
+            if (result.len == 0 || (result.len == 1 && result.data[0] == '0')) {
+                continue;
+            }
         }
 
         if (rule->action == NGX_STREAM_ACCESS_CONTROL_RULE_DENY) {
@@ -255,6 +278,8 @@ ngx_stream_access_control(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
+    ngx_memzero(rule, sizeof(ngx_stream_access_control_rule_t));
+
     if (ngx_strcmp(value[1].data, "allow") == 0) {
         rule->action = NGX_STREAM_ACCESS_CONTROL_RULE_ALLOW;
 
@@ -267,21 +292,32 @@ ngx_stream_access_control(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
-    cv = ngx_palloc(cf->pool, sizeof(ngx_stream_complex_value_t));
-    if (cv == NULL) {
-        return NGX_CONF_ERROR;
+#if (NGX_CONDITION)
+    rule->expr_id = ngx_condition_get_associated_expr_id(cf);
+#endif
+
+    if (cf->args->nelts == 3) {
+        /* access deny|allow $var */
+        cv = ngx_palloc(cf->pool, sizeof(ngx_stream_complex_value_t));
+        if (cv == NULL) {
+            return NGX_CONF_ERROR;
+        }
+
+        ngx_memzero(&ccv, sizeof(ngx_stream_compile_complex_value_t));
+        ccv.cf = cf;
+        ccv.value = &value[2];
+        ccv.complex_value = cv;
+
+        if (ngx_stream_compile_complex_value(&ccv) != NGX_OK) {
+            return NGX_CONF_ERROR;
+        }
+
+        rule->condition = cv;
+
+    } else {
+        /* access deny|allow (no variable, always match) */
+        rule->condition = NULL;
     }
-
-    ngx_memzero(&ccv, sizeof(ngx_stream_compile_complex_value_t));
-    ccv.cf = cf;
-    ccv.value = &value[2];
-    ccv.complex_value = cv;
-
-    if (ngx_stream_compile_complex_value(&ccv) != NGX_OK) {
-        return NGX_CONF_ERROR;
-    }
-
-    rule->condition = cv;
 
     return NGX_CONF_OK;
 }
