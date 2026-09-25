@@ -20,7 +20,7 @@ use Test::Nginx::Stream qw/ stream /;
 select STDERR; $| = 1;
 select STDOUT; $| = 1;
 
-my $t = Test::Nginx->new()->has(qw/stream stream_return ngx_condition_module
+my $t = Test::Nginx->new()->has(qw/stream stream_return ngx_expr_module
 	ngx_stream_access_control_module/)->plan(12);
 
 $t->write_file_expand('nginx.conf', <<'EOF');
@@ -83,7 +83,7 @@ stream {
     server {
         listen  127.0.0.1:8085;
 
-        condition blocked bool true;
+        expr blocked bool true;
 
         when blocked {
             access deny;
@@ -96,7 +96,7 @@ stream {
     server {
         listen  127.0.0.1:8086;
 
-        condition blocked bool false;
+        expr blocked bool false;
 
         when blocked {
             access deny;

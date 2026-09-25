@@ -8,8 +8,8 @@
 #include <ngx_core.h>
 #include <ngx_stream.h>
 
-#if (NGX_CONDITION)
-#include <ngx_stream_condition_module.h>
+#if (NGX_EXPR)
+#include <ngx_stream_expr_module.h>
 #endif
 
 
@@ -26,8 +26,8 @@
 typedef struct {
     ngx_uint_t                    action;
     ngx_stream_complex_value_t   *condition;
-#if (NGX_CONDITION)
-    ngx_condition_expr_id_t       expr_id;
+#if (NGX_EXPR)
+    ngx_expr_when_id_t            expr_id;
 #endif
 } ngx_stream_access_control_rule_t;
 
@@ -60,7 +60,7 @@ static ngx_command_t ngx_stream_access_control_commands[] = {
 
     { ngx_string("access"),
       NGX_STREAM_MAIN_CONF|NGX_STREAM_SRV_CONF
-#if (NGX_CONDITION)
+#if (NGX_EXPR)
                         |NGX_STREAM_MAIN_WHEN_CONF|NGX_STREAM_SRV_WHEN_CONF
 #endif
                         |NGX_CONF_TAKE12,
@@ -126,9 +126,8 @@ ngx_stream_access_control_handler(ngx_stream_session_t *s)
     for (i = 0; i < ascf->rules->nelts; i++) {
         rule = &rules[i];
 
-#if (NGX_CONDITION)
-        if (ngx_stream_condition_get_expr_result(s, rule->expr_id)
-            != NGX_CONDITION_EXPR_HIT)
+#if (NGX_EXPR)
+        if (ngx_stream_expr_get_result(s, rule->expr_id) != NGX_EXPR_WHEN_HIT)
         {
             continue;
         }
@@ -292,8 +291,8 @@ ngx_stream_access_control(ngx_conf_t *cf, ngx_command_t *cmd, void *conf)
         return NGX_CONF_ERROR;
     }
 
-#if (NGX_CONDITION)
-    rule->expr_id = ngx_condition_get_associated_expr_id(cf);
+#if (NGX_EXPR)
+    rule->expr_id = ngx_expr_get_associated_when_id(cf);
 #endif
 
     if (cf->args->nelts == 3) {
