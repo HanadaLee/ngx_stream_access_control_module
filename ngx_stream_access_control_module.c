@@ -32,13 +32,21 @@ typedef struct {
 } ngx_stream_access_control_rule_t;
 
 
-typedef struct {
+typedef struct ngx_stream_access_control_srv_conf_s
+    ngx_stream_access_control_srv_conf_t;
+
+struct ngx_stream_access_control_srv_conf_s {
     ngx_array_t                  *rules;
+#if (NGX_EXPR)
+    ngx_stream_access_control_srv_conf_t  *parent;
+#endif
     ngx_uint_t                    inherit_mode;
-} ngx_stream_access_control_srv_conf_t;
+};
 
 
 static ngx_int_t ngx_stream_access_control_handler(ngx_stream_session_t *s);
+static ngx_int_t ngx_stream_access_control_rules(ngx_stream_session_t *s,
+    ngx_stream_access_control_srv_conf_t *conf);
 static void *ngx_stream_access_control_create_srv_conf(ngx_conf_t *cf);
 static char *ngx_stream_access_control_merge_srv_conf(ngx_conf_t *cf,
     void *parent, void *child);
@@ -110,20 +118,54 @@ ngx_module_t ngx_stream_access_control_module = {
 static ngx_int_t
 ngx_stream_access_control_handler(ngx_stream_session_t *s)
 {
+    ngx_int_t                              rc;
     ngx_stream_access_control_srv_conf_t  *ascf;
-    ngx_uint_t                             i;
-    ngx_stream_access_control_rule_t      *rules, *rule;
-    ngx_str_t                              result;
 
     ascf = ngx_stream_get_module_srv_conf(s, ngx_stream_access_control_module);
 
-    if (!ascf->rules) {
-        return NGX_DECLINED;
+    rc = ngx_stream_access_control_rules(s, ascf);
+
+    if (rc == NGX_ERROR) {
+        return NGX_STREAM_INTERNAL_SERVER_ERROR;
     }
 
-    rules = ascf->rules->elts;
+    if (rc == NGX_STREAM_FORBIDDEN) {
+        ngx_log_error(NGX_LOG_ERR, s->connection->log, 0,
+                      "access denied by access_control rules");
+        return rc;
+    }
 
-    for (i = 0; i < ascf->rules->nelts; i++) {
+    /* A matching allow stops our rules, but not other access handlers. */
+    return NGX_DECLINED;
+}
+
+
+static ngx_int_t
+ngx_stream_access_control_rules(ngx_stream_session_t *s,
+    ngx_stream_access_control_srv_conf_t *conf)
+{
+    ngx_uint_t                        i;
+    ngx_str_t                         result;
+    ngx_stream_access_control_rule_t  *rules, *rule;
+#if (NGX_EXPR)
+    ngx_int_t                         rc;
+    ngx_uint_t                        active;
+
+    if (conf->parent
+        && conf->inherit_mode == NGX_STREAM_ACCESS_CONTROL_INHERIT_BEFORE)
+    {
+        rc = ngx_stream_access_control_rules(s, conf->parent);
+        if (rc != NGX_DECLINED) {
+            return rc;
+        }
+    }
+
+    active = 0;
+#endif
+
+    rules = conf->rules ? conf->rules->elts : NULL;
+
+    for (i = 0; conf->rules && i < conf->rules->nelts; i++) {
         rule = &rules[i];
 
 #if (NGX_EXPR)
@@ -131,13 +173,15 @@ ngx_stream_access_control_handler(ngx_stream_session_t *s)
         {
             continue;
         }
+
+        active = 1;
 #endif
 
         if (rule->condition != NULL) {
             if (ngx_stream_complex_value(s, rule->condition, &result)
                 != NGX_OK)
             {
-                return NGX_STREAM_INTERNAL_SERVER_ERROR;
+                return NGX_ERROR;
             }
 
             if (result.len == 0 || (result.len == 1 && result.data[0] == '0')) {
@@ -145,15 +189,19 @@ ngx_stream_access_control_handler(ngx_stream_session_t *s)
             }
         }
 
-        if (rule->action == NGX_STREAM_ACCESS_CONTROL_RULE_DENY) {
-            ngx_log_error(NGX_LOG_ERR, s->connection->log, 0,
-                          "access denied by access_control rules");
-            return NGX_STREAM_FORBIDDEN;
-
-        } else { /* NGX_STREAM_ACCESS_CONTROL_RULE_ALLOW */
-            return NGX_DECLINED;
-        }
+        return rule->action == NGX_STREAM_ACCESS_CONTROL_RULE_DENY
+               ? NGX_STREAM_FORBIDDEN : NGX_OK;
     }
+
+#if (NGX_EXPR)
+    if (conf->parent
+        && (conf->inherit_mode == NGX_STREAM_ACCESS_CONTROL_INHERIT_AFTER
+            || (conf->inherit_mode == NGX_STREAM_ACCESS_CONTROL_INHERIT_ON
+                && !active)))
+    {
+        return ngx_stream_access_control_rules(s, conf->parent);
+    }
+#endif
 
     return NGX_DECLINED;
 }
@@ -182,13 +230,18 @@ ngx_stream_access_control_merge_srv_conf(ngx_conf_t *cf,
     ngx_stream_access_control_srv_conf_t *prev = parent;
     ngx_stream_access_control_srv_conf_t *conf = child;
 
+#if !(NGX_EXPR)
     ngx_array_t                        *new_rules;
     ngx_stream_access_control_rule_t   *pr, *cr, *nr;
     ngx_uint_t                          i;
+#endif
 
     ngx_conf_merge_uint_value(conf->inherit_mode, prev->inherit_mode,
                               NGX_STREAM_ACCESS_CONTROL_INHERIT_ON);
 
+#if (NGX_EXPR)
+    conf->parent = prev;
+#else
     if (conf->inherit_mode == NGX_STREAM_ACCESS_CONTROL_INHERIT_OFF
         || prev->rules == NULL)
     {
@@ -248,6 +301,7 @@ ngx_stream_access_control_merge_srv_conf(ngx_conf_t *cf,
     }
 
     conf->rules = new_rules;
+#endif
 
     return NGX_CONF_OK;
 }
